@@ -6,6 +6,7 @@ on:
       - 'dns/isolated/**'
       - 'dns/private-pair/**'
       - '.github/workflows/dns01.yml'
+      - '.github/workflows/dns-machine.yml'
       - '.github/workflows/dns01-tests.yml'
 
 permissions:
@@ -21,3 +22,4 @@ jobs:
           persist-credentials: false
       - run: python3 -I -B -W error::ResourceWarning dns/isolated/test_release.py
       - run: python3 -I -B -W error::ResourceWarning dns/isolated/test_addresses.py
+      - run: python3 -I -B -W error::ResourceWarning dns/isolated/test_machine.py
