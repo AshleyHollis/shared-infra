@@ -44,6 +44,16 @@ variable "labels" {
   }
 }
 
+variable "third_label" {
+  type        = string
+  default     = null
+  description = "Optional third literal label. Omit to preserve the two-record configuration."
+  validation {
+    condition     = var.third_label == null ? true : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.third_label))
+    error_message = "Supply a lowercase DNS label or omit third_label."
+  }
+}
+
 variable "address" {
   type        = string
   nullable    = false
@@ -59,7 +69,15 @@ variable "address" {
 }
 
 resource "cloudflare_dns_record" "private_pair" {
-  for_each = toset(var.labels)
+  # Preserve the existing label-keyed state addresses, including during expansion.
+  for_each = toset(var.third_label == null ? var.labels : concat(var.labels, [var.third_label]))
+
+  lifecycle {
+    precondition {
+      condition     = var.third_label == null ? true : !contains(var.labels, var.third_label)
+      error_message = "The third label must be distinct from the first two."
+    }
+  }
 
   zone_id = var.zone_id
   name    = "${each.key}.ashleyhollis.com"
