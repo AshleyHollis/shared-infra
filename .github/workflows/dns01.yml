@@ -1,4 +1,4 @@
-name: Isolated DNS-01 issuer
+name: Isolated DNS-01 issuer and DNS-only records
 
 # Manual dispatch only; fresh GitHub-hosted workers, separate state and no plan uploads.
 on:
@@ -9,9 +9,9 @@ on:
         type: string
         required: true
       operation:
-        description: Single operation (preview/create = state container)
+        description: Single operation for storage, issuer or address records
         type: choice
-        options: [preview, create, plan, apply]
+        options: [preview, create, plan, apply, address-plan, address-apply]
         required: true
       target_digest:
         description: Live only — private configuration fingerprint (64 hex)
@@ -107,3 +107,13 @@ jobs:
           TOKEN_MANAGER: ${{ secrets.DNS01_TEMPORARY_MANAGER }}
           GENERATIONS: ${{ secrets.DNS01_GENERATIONS }}
         run: python3 -I -B dns/isolated/release.py issuer
+      - name: Three DNS-only records (first publication only)
+        if: needs.request.outputs.environment == 'dns-addresses'
+        env:
+          ARM_TENANT_ID: ${{ secrets.ADDRESS_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ADDRESS_SUBSCRIPTION_ID }}
+          ARM_CLIENT_ID: ${{ secrets.ADDRESS_CLIENT_ID }}
+          ADDRESS_TOKEN: ${{ secrets.ADDRESS_TOKEN }}
+          ADDRESS_ZONE_ID: ${{ secrets.ADDRESS_ZONE_ID }}
+          ADDRESS_INPUT: ${{ secrets.ADDRESS_INPUT }}
+        run: python3 -I -B dns/isolated/addresses.py release

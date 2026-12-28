@@ -14,7 +14,7 @@ files into this repository, an input, a comment, an artifact or a log.
   empty in that case. It does not test live access.
 * Before activation, protect main, workflow edits and environment
   administration. Review effective rules; the API's protected flag alone
-  cannot prove their strength. Use two **new** environments, one at a time:
+  cannot prove their strength. Use separate environments for state and issuance:
   `dns01-storage` and `dns01-issuer`. Require just the exact custom
   branch policy `main` (no tags), individual human reviewers distinct from
   the owner, prevent self-review and turn off administrator bypass. The
@@ -39,6 +39,16 @@ files into this repository, an input, a comment, an artifact or a log.
   The provider manager is short-lived, separate from any existing Terraform
   credential and from the limited token being created. Revoke temporary access
   after use. A separate private reader handles delivery.
+
+## Address publication is a separate release
+
+For the optional [three-record address workflow](../private-pair/README.md),
+use a third environment, `dns-addresses`, with the **same** review, branch,
+and identity controls. Its operations are `address-plan` and `address-apply`.
+It uses the checked-in address root and its own limited state identity,
+not a source pack, issuer state or token manager. Neither certificate
+operation publishes addresses. The remaining steps here apply only to
+storage and credential issuance.
 
 ## Source and review contract
 

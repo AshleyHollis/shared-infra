@@ -10,6 +10,8 @@ REPO = "AshleyHollis/shared-infra"
 OWNER = 6480970
 TARGET = {"preview": "dns01-storage", "create": "dns01-storage",
           "plan": "dns01-issuer", "apply": "dns01-issuer"}
+# Address releases use the checked-in root, not either private source pack.
+ADDRESS_OPERATIONS = ("address-plan", "address-apply")
 
 
 def require(valid):
@@ -41,8 +43,8 @@ def request(env):
     require(re.fullmatch("[0-9a-f]{64}", target) if env["EXECUTE"] == "true" else not target)
     operation = env["OPERATION"]
     pin = env["APPROVED_DIGEST"]
-    require(not pin if operation in ("preview", "plan") else re.fullmatch("[0-9a-f]{64}", pin))
-    return TARGET[operation]
+    require(not pin if operation in ("preview", "plan", "address-plan") else re.fullmatch("[0-9a-f]{64}", pin))
+    return "dns-addresses" if operation in ADDRESS_OPERATIONS else TARGET[operation]
 
 
 def protection(target):
