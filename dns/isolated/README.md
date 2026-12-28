@@ -1,5 +1,9 @@
 # Isolated DNS-01 issuer
 
+[Unattended release](AUTOMATION.md) uses a locked, independently commissioned
+policy. It does not approve or change any of the human-gated operations below.
+Never enable two writers for the same target.
+
 [Manual workflow](../../.github/workflows/dns01.yml). No deployment on
 merge. The normal Deploy, Kubernetes and reusable Terraform workflows are
 not participants: they use different identities and may persist plans.

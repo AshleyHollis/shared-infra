@@ -1,0 +1,182 @@
+name: Isolated machine release
+# Inert until an independent policy is commissioned. Never run request code.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dns/isolated/requests/*.json'
+  workflow_dispatch:
+    inputs:
+      candidate:
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'isolated-dns01' || format('isolated-request-{0}', github.run_id) }}
+  cancel-in-progress: false
+env:
+  POLICY_SHA: ${{ vars.DNS_MACHINE_REVISION }}
+  CANDIDATE: ${{ inputs.candidate }}
+  AZURE_CORE_OUTPUT: none
+  AZURE_CORE_COLLECT_TELEMETRY: "no"
+
+jobs:
+  request:
+    if: >-
+      github.event_name == 'push' && github.repository_id == '1169025032' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      vars.DNS_MACHINE_REVISION != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    timeout-minutes: 2
+    steps:
+      - name: Send only the candidate revision to the locked policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -B - <<'PY'
+          import http.client, json, os, re
+          if not re.fullmatch("[0-9a-f]{40}", os.environ["POLICY_SHA"]):
+              raise SystemExit("STOP: no commissioned policy.")
+          connection = http.client.HTTPSConnection("api.github.com", timeout=20)
+          connection.request("POST", "/repos/AshleyHollis/shared-infra/actions/workflows/dns-machine.yml/dispatches",
+              json.dumps({"ref": "dns-policy-v1", "inputs": {"candidate": os.environ["GITHUB_SHA"]}}),
+              {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Content-Type": "application/json",
+               "User-Agent": "isolated-request"})
+          response = connection.getresponse()
+          if response.status not in (200, 204):
+              raise SystemExit("STOP: unconfirmed dispatch. Reconcile before retrying.")
+          print("Request sent; this is NOT a release receipt.")
+          PY
+
+  reserve:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1169025032' &&
+      github.actor_id == '41898282' && github.ref == 'refs/heads/dns-policy-v1' &&
+      github.ref_protected && github.run_attempt == 1 && github.sha == vars.DNS_MACHINE_REVISION
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      kind: ${{ steps.check.outputs.kind }}
+      destination: ${{ steps.check.outputs.environment }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B dns/isolated/machine.py execute
+
+  plan:
+    needs: reserve
+    if: needs.reserve.outputs.destination != ''
+    environment: ${{ needs.reserve.outputs.destination }}
+    runs-on: ubuntu-24.04
+    permissions: &cloud-permissions
+      contents: read
+      actions: read
+      pull-requests: read
+      id-token: write
+    timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.storage.outputs.digest || steps.issuer.outputs.digest || steps.addresses.outputs.digest }}
+    env:
+      KIND: ${{ needs.reserve.outputs.kind }}
+      RELEASE_ENVIRONMENT: ${{ needs.reserve.outputs.destination }}
+      APPROVED_DIGEST: ''
+    steps: &cloud-steps
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Verify independent authority and reservation before cloud access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B dns/isolated/machine.py check
+      - name: Authenticate storage only
+        if: env.KIND == 'storage'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.DNS01_CLIENT_ID }}
+          tenant-id: ${{ secrets.DNS01_TENANT_ID }}
+          subscription-id: ${{ secrets.DNS01_SUBSCRIPTION_ID }}
+      - id: storage
+        if: env.KIND == 'storage'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DNS01_SOURCE: ${{ secrets.DNS01_SOURCE }}
+          ARM_TENANT_ID: ${{ secrets.DNS01_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.DNS01_SUBSCRIPTION_ID }}
+          ARM_CLIENT_ID: ${{ secrets.DNS01_CLIENT_ID }}
+          STATE_ACCOUNT: ${{ secrets.DNS01_STATE_ACCOUNT }}
+          AZURE_RESOURCE_GROUP: ${{ secrets.DNS01_RESOURCE_GROUP }}
+        run: python3 -I -B dns/isolated/machine.py execute
+      - id: issuer
+        if: env.KIND == 'issuer'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DNS01_SOURCE: ${{ secrets.DNS01_SOURCE }}
+          ARM_TENANT_ID: ${{ secrets.DNS01_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.DNS01_SUBSCRIPTION_ID }}
+          ARM_CLIENT_ID: ${{ secrets.DNS01_CLIENT_ID }}
+          STATE_ACCOUNT: ${{ secrets.DNS01_STATE_ACCOUNT }}
+          TOKEN_MANAGER: ${{ secrets.DNS01_TEMPORARY_MANAGER }}
+          GENERATIONS: ${{ secrets.DNS01_GENERATIONS }}
+        run: python3 -I -B dns/isolated/machine.py execute
+      - id: addresses
+        if: env.KIND == 'addresses'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARM_TENANT_ID: ${{ secrets.ADDRESS_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ADDRESS_SUBSCRIPTION_ID }}
+          ARM_CLIENT_ID: ${{ secrets.ADDRESS_CLIENT_ID }}
+          ADDRESS_TOKEN: ${{ secrets.ADDRESS_TOKEN }}
+          ADDRESS_ZONE_ID: ${{ secrets.ADDRESS_ZONE_ID }}
+          ADDRESS_INPUT: ${{ secrets.ADDRESS_INPUT }}
+        run: python3 -I -B dns/isolated/machine.py execute
+
+  apply:
+    needs: [reserve, plan]
+    if: needs.plan.outputs.digest != ''
+    environment: ${{ needs.reserve.outputs.destination }}
+    runs-on: ubuntu-24.04
+    permissions: *cloud-permissions
+    outputs:
+      verified: ${{ steps.storage.outputs.verified || steps.issuer.outputs.verified || steps.addresses.outputs.verified }}
+      delivery: ${{ steps.issuer.outputs.delivery }}
+    timeout-minutes: 20
+    env:
+      KIND: ${{ needs.reserve.outputs.kind }}
+      RELEASE_ENVIRONMENT: ${{ needs.reserve.outputs.destination }}
+      APPROVED_DIGEST: ${{ needs.plan.outputs.digest }}
+    steps: *cloud-steps
+
+  receipt:
+    name: "DNS receipt / ${{ needs.reserve.outputs.kind }} / ${{ needs.apply.outputs.delivery || needs.apply.outputs.verified }}"
+    needs: [reserve, plan, apply]
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require a complete release, never a skipped job
+        env:
+          RESERVATION: ${{ needs.reserve.result }}
+          PLAN: ${{ needs.plan.result }}
+          APPLY: ${{ needs.apply.result }}
+          KIND: ${{ needs.reserve.outputs.kind }}
+          VERIFIED: ${{ needs.apply.outputs.verified }}
+          DELIVERY: ${{ needs.apply.outputs.delivery }}
+        run: |
+          test "$RESERVATION/$PLAN/$APPLY" = success/success/success
+          test -n "$VERIFIED" && test "$KIND" = "$VERIFIED" || exit 1
+          if [ "$KIND" = issuer ]; then
+            [[ "$DELIVERY" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          else
+            test -z "$DELIVERY"
+          fi
