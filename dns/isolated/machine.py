@@ -188,6 +188,9 @@ def admit(env, authority):
     else:
         require(env["KIND"] == kind and env["RELEASE_ENVIRONMENT"] == name)
     branch(marker, sha)
+    if env["GITHUB_JOB"] != "reserve":
+        # The pre-login check ends here; the final GitHub read may have taken us past expiry.
+        require(datetime.now(timezone.utc) < utc(grant["expires"]))
     return kind, name
 
 

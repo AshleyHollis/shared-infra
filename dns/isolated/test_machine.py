@@ -178,6 +178,30 @@ class Gate(unittest.TestCase):
             self.execute()
         self.assertFalse(self.writes)
 
+    def test_expiry_during_final_marker_read(self):
+        self.reserve()
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz):
+                return cls(2099 if read_marker else 2026, 1, 1, tzinfo=tz)
+
+        def read(path, body=None):
+            nonlocal read_marker
+            if path == "branches/" + self.marker:
+                read_marker = True
+            return self.api(path, body)
+
+        # The check before login calls admit directly, not perform.
+        with patch.dict(self.fn.__globals__, datetime=Clock, github=read):
+            for job in ("plan", "apply"):
+                read_marker = False
+                with self.subTest(job=job), patch.dict(self.env, GITHUB_JOB=job):
+                    with self.assertRaises(ValueError):
+                        gate["admit"](self.env, self.auth)
+                    self.assertTrue(read_marker)
+        self.assertEqual(len(self.writes), 1)
+
     def test_existing_or_unsafe_environment(self):
         key = "environments/" + self.name
         self.rejects(self.data[key], name="production", id=999, can_admins_bypass=True,
