@@ -12,22 +12,11 @@ run "dns_only_trio" {
   assert {
     condition = toset(keys(cloudflare_dns_record.private_pair)) == toset(concat(var.labels, [var.third_label])) && alltrue([
       for label, record in cloudflare_dns_record.private_pair :
-      record.name == "${label}.ashleyhollis.com" && record.type == "A" &&
+      record.name == "${label}.int.ashleyhollis.com" && record.type == "A" &&
       record.content == var.address && record.proxied == false &&
       record.ttl == 300 && record.zone_id == var.zone_id
     ])
     error_message = "Expected only three literal names pointing to one private address; existing keys must not move."
-  }
-}
-
-run "no_implicit_third" {
-  command = plan
-  variables {
-    third_label = null
-  }
-  assert {
-    condition     = toset(keys(cloudflare_dns_record.private_pair)) == toset(var.labels)
-    error_message = "Explicit null must retain just the existing pair."
   }
 }
 

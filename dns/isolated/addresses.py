@@ -19,6 +19,7 @@ TOOL = runpy.run_path(str(HERE / "release.py"))
 require = TOOL["require"]
 AZURE = ("ARM_TENANT_ID", "ARM_SUBSCRIPTION_ID", "ARM_CLIENT_ID")
 ZONE = "ashleyhollis.com"
+SUFFIX = "int." + ZONE
 FILES = ("main.tf", ".terraform.lock.hcl")
 
 
@@ -37,8 +38,8 @@ def inputs(env):
     require(isinstance(values, dict) and set(values) == {"labels", "third_label", "address"})
     require(isinstance(values["labels"], list) and len(values["labels"]) == 2)
     labels = [*values["labels"], values["third_label"]]
-    require(len(set(labels)) == 3 and all(re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", name)
-                                         for name in labels))
+    require(all(isinstance(name, str) and re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", name)
+                for name in labels) and len(set(labels)) == 3)
     ip = IPv4Address(values["address"])
     require(str(ip) == values["address"] and any(ip in IPv4Network(cidr)
             for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
@@ -47,7 +48,7 @@ def inputs(env):
     ids = [env[key] for key in AZURE]
     require(all(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", v) for v in ids))
     files = [hashlib.sha256((ROOT / f).read_bytes()).hexdigest() for f in FILES]
-    return values, fingerprint("dns-only", ZONE, files, ids, values)
+    return values, fingerprint("dns-only", ZONE, SUFFIX, files, ids, values)
 
 
 def cloudflare(path, token):
@@ -68,14 +69,15 @@ def check_records(values, token, *, published=False):
     zone_id = values["zone_id"]
     zone = cloudflare(zone_id, token)["result"]
     require(zone["id"] == zone_id and zone["name"] == ZONE and zone["status"] == "active")
-    # Fail closed on any previous owner or a zone wildcard. Never adopt a record.
-    for label in ["*", *values["labels"], values["third_label"]]:
-        name = label + "." + ZONE
+    # Keep the original zone wildcard check and reject delegation or wildcard
+    # ownership at the new parent. Do not adopt records or edit the parent.
+    sites = [label + "." + SUFFIX for label in (*values["labels"], values["third_label"])]
+    for name in ["*." + ZONE, SUFFIX, "*." + SUFFIX, *sites]:
         path = zone_id + "/dns_records?" + urlencode({"name.exact": name})
         response = cloudflare(path, token)
         records = response["result"]
         require(isinstance(records, list) and response["result_info"]["total_count"] == len(records))
-        if published and label != "*":
+        if published and name in sites:
             record, = records
             require(record["type"] == "A" and record["name"] == name and record["ttl"] == 300
                     and record["content"] == values["address"] and record["proxied"] is False)
@@ -101,7 +103,7 @@ def review(plan, values, revision, target):
         change = item["change"]
         require(change["actions"] == ["create"] and change["before"] is None)
         require(not (item.get("previous_address") or item.get("deposed") or change.get("importing")))
-        fields = {"content": values["address"], "name": label + "." + ZONE, "type": "A",
+        fields = {"content": values["address"], "name": label + "." + SUFFIX, "type": "A",
                   "ttl": 300, "proxied": False, "zone_id": values["zone_id"]}
         after = change["after"]
         require(after["proxied"] is False and all(after[key] == value for key, value in fields.items()))

@@ -1,21 +1,22 @@
 mock_provider "cloudflare" {}
 
 variables {
-  zone_id = "00000000000000000000000000000000"
-  labels  = ["example-one", "example-two"]
-  address = "192.168.250.12"
+  zone_id     = "00000000000000000000000000000000"
+  labels      = ["example-one", "example-two"]
+  third_label = "example-three"
+  address     = "192.168.250.12"
 }
 
-run "private_pair" {
+run "private_sites" {
   command = plan
   assert {
-    condition = length(cloudflare_dns_record.private_pair) == 2 && alltrue([
+    condition = length(cloudflare_dns_record.private_pair) == 3 && alltrue([
       for key, record in cloudflare_dns_record.private_pair :
-      record.name == "${key}.ashleyhollis.com" && record.type == "A" &&
+      record.name == "${key}.int.ashleyhollis.com" && record.type == "A" &&
       record.content == var.address && record.proxied == false &&
       record.ttl == 300 && record.zone_id == var.zone_id
     ])
-    error_message = "Expected only the specified pair of DNS-only A records."
+    error_message = "Expected only the specified trio of DNS-only A records."
   }
 }
 

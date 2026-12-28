@@ -1,7 +1,8 @@
 # DNS-only private addresses
 
-This independent Terraform root manages two (optionally three) **publicly resolvable**
-A records in ashleyhollis.com. They share a reserved RFC 1918 IPv4 address,
+This independent Terraform root manages exactly three **publicly resolvable**
+A records below `int.ashleyhollis.com` in the `ashleyhollis.com` zone.
+They share a reserved RFC 1918 IPv4 address,
 TTL 300, with Cloudflare proxying disabled. Names and address are **public
 information after publication**. This is not split DNS or an access control.
 No tunnel, ingress, TLS, firewall, Azure resource or application is managed
@@ -24,11 +25,12 @@ Provider installation requires access to the registry or a trusted mirror.
 
 ## Three records via GitHub Actions (first publication only)
 
-This is an alternative to the two-record manual procedure below, **not** a
-second owner for the same state. No dispatch on merge. Do not use this
-operation to expand an already deployed pair: reconcile existing state and
-records separately. The first-release gate refuses to take over a name,
-refresh an existing publication, replace records or delete anything.
+Merging does not publish records. Use a single writer. Keep the current
+backend and label-keyed resource addresses. A pre-existing pair or trio
+directly under the zone must never be renamed by applying this root.
+Stop on existing state and review a separate migration and recovery plan.
+The first-release gate refuses to take over a name, refresh an existing
+publication, replace records or delete anything.
 
 1. Complete the network checks in [Operator gate](#operator-gate) for all
    **three** names, including real clients, a forced-address TLS test and
@@ -51,7 +53,11 @@ refresh an existing publication, replace records or delete anything.
    `ADDRESS_CLIENT_ID` (canonical lowercase UUIDs), `ADDRESS_ZONE_ID` and
    `ADDRESS_INPUT`. The latter is a private JSON object with exactly
    `labels` (two unique single labels), `third_label` (a distinct third)
-   and `address` (canonical reserved RFC 1918 IPv4). Do not commit this file.
+   and `address` (canonical reserved RFC 1918 IPv4). Supply leaf labels only.
+   The fixed suffix is appended by the root and checked independently by
+   the plan and readback gates. Bind all three labels and the exact address
+   to the reviewed private manifest before calculating the digest. Do not
+   commit this file.
    `ADDRESS_TOKEN` must be a dedicated temporary user token with DNS Edit
    and Zone Read for **ashleyhollis.com only**. Do not reuse a management,
    application, renewal or existing shared Terraform credential. Confirm
@@ -60,15 +66,19 @@ refresh an existing publication, replace records or delete anything.
    from the reviewed checkout with the input and zone ID as above and
    the three IDs as `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`, `ARM_CLIENT_ID`.
    No token, cloud connection or Terraform needed for that command.
-   The digest covers those values, the zone name, root and lock file; it
-   does not attest to the operator's rights or the token. Dispatch inputs
+   The digest covers those values, the zone, suffix, root and lock file.
+   Calculate it with the same LF bytes as the hosted checkout. Recompute
+   after any revision and retire previous grants. It does not attest to
+   the operator's rights or the token. Dispatch inputs
    and logs are public. Supply **only** the reviewed current main SHA,
    operation, fingerprints and execution flag. A request with execution
    off validates the request format and revision, not a live plan.
 5. Separately authorize `address-plan` with `execute=true`, that
    `reviewed_sha`, the private calculation as `target_digest` and no
    `approved_digest`. This can initialize/lock state. It verifies an active
-   zone and no records for the three exact names or the zone wildcard.
+   zone and no records at the three exact names, the `int` parent, the
+   parent wildcard or the zone wildcard. Certificate validation TXT records
+   under `_acme-challenge.int` are outside this root.
    Require a successful release step and its review digest, not a green
    request or a skipped job. The digest identifies three concrete A creates
    at this revision, not a portable Terraform plan.
@@ -87,56 +97,31 @@ root, plus the mock Terraform suite above. These tests do not access a zone.
 
 ## Operator gate
 
-The manual example here is the original **two-label** path. Use the
-separate reviewed workflow above for initial three-label publication.
-
-1. Confirm the address reservation, authorized clients, source filtering,
-   HTTPS with valid SNI, and absence of any Internet route to the service,
-   including IPv6, port forwards, tunnels and remote proxies. Verify the
-   resolver accepts private answers; do not disable rebinding protection.
-2. Check the zone ID in Cloudflare and check both exact names for existing
-   records (including AAAA and CNAME), conflicts with other Terraform roots,
-   wildcard routing, and redirects. Stop on conflicts. This root does not
-   take over or import existing records. Verify separate state ownership:
-   the existing Azure storage account and container, key
-   `private-pair.tfstate`, **not** the automatic deployment's state. Confirm
-   the approved OIDC identity already has the required Entra blob data
-   access. The backend does not request storage account keys. Stop if that
-   access is unavailable; never grant permissions implicitly or fall back
-   to a storage account key.
-3. After authorization to access live state, use an isolated private operator
-   workspace, an approved OIDC session and a zone-scoped Cloudflare DNS token
-   in `CLOUDFLARE_API_TOKEN`. Supply the zone ID as `TF_VAR_zone_id`. Supply
-   `labels` (two distinct literal single labels) and `address` via a reviewed
-   private tfvars JSON file outside this repository. Do not put actual inputs,
-   provider logs, saved plans or state in PRs, CI artifacts or chat.
-4. From here, with `INPUTS` an absolute path to that file and `PLAN` a fresh
-   private path outside the checkout:
-
-   ```sh
-   umask 077
-   terraform init -reconfigure -input=false -lockfile=readonly
-   terraform plan -input=false -var-file="$INPUTS" -out="$PLAN"
-   terraform show "$PLAN"
-   ```
-
-   On first rollout require exactly two creates and zero other changes;
-   independently review both FQDNs, address, zone, type, TTL and proxy flag.
-   Stop on drift, replacement or unrelated resources. **Merge is not approval
-   to apply.** Record the reviewed commit and `sha256sum "$PLAN"` privately.
-   Obtain explicit owner permission for that exact saved plan and public
-   disclosure. Recheck the digest before running `terraform apply "$PLAN"`.
-   If the outcome is uncertain, reconcile actual records and state before
-   doing anything further. Do not replay a potentially completed apply.
-5. Verify DNS from authoritative and client resolvers, check there is no
-   unintended AAAA or CNAME, and test LAN-only HTTPS. A DNS answer does not
-   prove reachability or isolation.
+1. Check that the reviewed private manifest assigns all three names to
+   the same reserved address and that this address is still
+   assigned to the intended HTTPS listener. Before publication, force
+   each hostname to that address and verify the trusted certificate,
+   per-host routing, authentication, existing HTTP and recovery paths.
+   Verify that the listener has no public route or port forward. Check
+   LAN access and each approved remote device separately, including route
+   overlap, device restrictions and DNS rebinding protection. Keep
+   rebinding protection enabled.
+2. Confirm the actual zone, DNS token scope and exclusive state ownership.
+   Verify that the address identity can only access its intended state,
+   including leases. A separate key does not grant isolation. The existing
+   backend uses the key `private-pair.tfstate`. Stop if the approved path
+   is unavailable, if another writer exists, or if state predates this release.
+   Never grant access implicitly or use storage account keys.
+3. After publication, check authoritative answers and actual client resolvers
+   for the three intended A records and no unintended AAAA or CNAME. Confirm
+   LAN and remote HTTPS again and verify that an unapproved client cannot
+   connect. DNS answers disclose the address and do not prove reachability.
 
 ## Rollback
 
 Disable application routing first. With the same private inputs and verified
 isolated state, create a new saved plan using `terraform plan -destroy` plus
-the same input and output flags. Require exactly the owned deletions (two or three as verified),
-no other changes, fresh owner approval and application of that reviewed plan
-only. Never run destroy from the shared root. Allow for caching, including
+a private input file and a fresh private output path. Require exactly the
+three owned deletions, no other changes and fresh owner approval. Apply
+only that reviewed plan. Never run destroy from the shared root. Allow for caching, including
 negative caching, and historical DNS disclosure.

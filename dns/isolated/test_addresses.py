@@ -20,8 +20,12 @@ SECRET = "cfut_" + "synthetic" * 6
 
 
 def record(name):
-    return dict(name=name + "." + dns["ZONE"], zone_id=ZONE_ID, type="A",
+    return dict(name=name + ".int.ashleyhollis.com", zone_id=ZONE_ID, type="A",
                 ttl=300, content=INPUT["address"], proxied=False)
+
+
+QUERIES = ["*.ashleyhollis.com", "int.ashleyhollis.com", "*.int.ashleyhollis.com",
+           *(record(n)["name"] for n in SITES)]
 
 
 def plan():
@@ -75,7 +79,7 @@ class Addresses(unittest.TestCase):
             return dns["execute"](tf, self.env, self.values, self.target)
 
     def test_private_inputs_and_pin(self):
-        for change in (dict(labels=["one"]), dict(labels=["x", "x"]), dict(third_label="first"),
+        for change in (dict(labels=["one"]), dict(third_label=None), dict(labels=["x", "x"]), dict(third_label="first"),
                        dict(third_label="*"), dict(third_label="a.b"), dict(third_label="-x"),
                        dict(third_label="X"), dict(third_label="x\n"), dict(address="8.8.8.8"),
                        dict(address="127.0.0.1"), dict(address="192.168.0.1/32"), dict(extra=True)):
@@ -110,19 +114,32 @@ class Addresses(unittest.TestCase):
                 with self.subTest(field=field), patch.dict(target, {field: value}), self.assertRaises(ValueError):
                     review(p)
 
+    def test_old_input_and_parent_zone_plan_rejected(self):
+        pair = dict(INPUT)
+        del pair["third_label"]
+        with self.assertRaises(ValueError):
+            dns["inputs"](dict(self.env, ADDRESS_INPUT=json.dumps(pair)))
+        candidate = plan()
+        for item in candidate["resource_changes"]:
+            item["change"]["after"]["name"] = item["index"] + ".ashleyhollis.com"
+        with self.assertRaises(ValueError):
+            dns["review"](candidate, self.values, SHA, self.target)
+
     def test_zone_and_record_conflict(self):
         for field, value in (("id", "2"*32), ("name", "example.com"), ("status", "pending")):
             with patch.dict(self.zone, {field: value}), self.assertRaises(ValueError):
                 self.execute()
-        for label in ("*", *SITES):
-            with patch.dict(self.records, {record(label)["name"]: [{"type": "CNAME"}]}), self.assertRaises(ValueError):
-                self.execute()
+        for name in QUERIES:
+            for kind in ("CNAME", "NS"):
+                with self.subTest(name=name, kind=kind), patch.dict(self.records, {name: [{"type": kind}]}):
+                    with self.assertRaises(ValueError):
+                        self.execute()
         self.assertFalse(self.tf)
 
     def test_first_publication_and_no_replay(self):
         pin = self.execute().split()[-1]
         self.assertEqual(self.tf, ["init", "plan", "show"])
-        self.assertEqual(self.queries, [record(n)["name"] for n in ("*", *SITES)])
+        self.assertEqual(self.queries, QUERIES)
         self.env.update(OPERATION="address-apply", APPROVED_DIGEST=pin)
         self.assertIn("no drift", self.execute())
         self.assertEqual(self.tf[3:], ["init", "plan", "show", "apply", "plan"])

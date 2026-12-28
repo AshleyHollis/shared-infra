@@ -35,7 +35,7 @@ variable "zone_id" {
 variable "labels" {
   type        = list(string)
   nullable    = false
-  description = "Two distinct literal labels under ashleyhollis.com, supplied privately."
+  description = "First two distinct literal labels under int.ashleyhollis.com, supplied privately."
   validation {
     condition = length(var.labels) == 2 && length(distinct(var.labels)) == 2 && alltrue([
       for label in var.labels : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", label))
@@ -46,11 +46,11 @@ variable "labels" {
 
 variable "third_label" {
   type        = string
-  default     = null
-  description = "Optional third literal label. Omit to preserve the two-record configuration."
+  nullable    = false
+  description = "Third distinct literal label under int.ashleyhollis.com."
   validation {
-    condition     = var.third_label == null ? true : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.third_label))
-    error_message = "Supply a lowercase DNS label or omit third_label."
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.third_label))
+    error_message = "Supply a third lowercase DNS label."
   }
 }
 
@@ -69,18 +69,18 @@ variable "address" {
 }
 
 resource "cloudflare_dns_record" "private_pair" {
-  # Preserve the existing label-keyed state addresses, including during expansion.
-  for_each = toset(var.third_label == null ? var.labels : concat(var.labels, [var.third_label]))
+  # Keep label-keyed state addresses. Never apply against an earlier publication.
+  for_each = toset(concat(var.labels, [var.third_label]))
 
   lifecycle {
     precondition {
-      condition     = var.third_label == null ? true : !contains(var.labels, var.third_label)
+      condition     = !contains(var.labels, var.third_label)
       error_message = "The third label must be distinct from the first two."
     }
   }
 
   zone_id = var.zone_id
-  name    = "${each.key}.ashleyhollis.com"
+  name    = "${each.key}.int.ashleyhollis.com"
   type    = "A"
   content = var.address
   ttl     = 300
