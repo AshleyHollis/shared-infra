@@ -49,7 +49,7 @@ variable "third_label" {
   default     = null
   description = "Optional third literal label. Omit to preserve the two-record configuration."
   validation {
-    condition     = var.third_label == null || can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.third_label))
+    condition     = var.third_label == null ? true : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.third_label))
     error_message = "Supply a lowercase DNS label or omit third_label."
   }
 }
@@ -74,7 +74,7 @@ resource "cloudflare_dns_record" "private_pair" {
 
   lifecycle {
     precondition {
-      condition     = var.third_label == null || !contains(var.labels, var.third_label)
+      condition     = var.third_label == null ? true : !contains(var.labels, var.third_label)
       error_message = "The third label must be distinct from the first two."
     }
   }
