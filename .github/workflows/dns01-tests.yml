@@ -1,0 +1,21 @@
+name: Isolated release tests
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'dns/isolated/**'
+      - '.github/workflows/dns01.yml'
+      - '.github/workflows/dns01-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - run: python3 -I -B -W error::ResourceWarning dns/isolated/test_release.py

@@ -1,0 +1,109 @@
+name: Isolated DNS-01 issuer
+
+# Manual dispatch only; fresh GitHub-hosted workers, separate state and no plan uploads.
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Independently reviewed current main commit (full SHA)
+        type: string
+        required: true
+      operation:
+        description: Single operation (preview/create = state container)
+        type: choice
+        options: [preview, create, plan, apply]
+        required: true
+      target_digest:
+        description: Live only — private configuration fingerprint (64 hex)
+        type: string
+      approved_digest:
+        description: Create/apply only — 64 hex fingerprint. No private values.
+        type: string
+      execute:
+        description: Request this operation behind the environment review
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: isolated-dns01
+  cancel-in-progress: false
+env:
+  REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+  OPERATION: ${{ inputs.operation }}
+  TARGET_DIGEST: ${{ inputs.target_digest }}
+  APPROVED_DIGEST: ${{ inputs.approved_digest }}
+  EXECUTE: ${{ inputs.execute }}
+  AZURE_CORE_OUTPUT: none
+  AZURE_CORE_COLLECT_TELEMETRY: "no"
+
+jobs:
+  request:
+    if: >-
+      github.repository == 'AshleyHollis/shared-infra' && github.event.repository.id == 1169025032 &&
+      github.actor_id == '6480970' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      environment_id: ${{ steps.check.outputs.environment_id }}
+      environment: ${{ steps.check.outputs.environment }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B dns/isolated/gate.py request
+
+  release:
+    needs: request
+    if: inputs.execute && needs.request.outputs.environment != '' && github.run_attempt == '1'
+    environment: ${{ needs.request.outputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Recheck protected main and independent approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.request.outputs.environment_id }}
+          RELEASE_ENVIRONMENT: ${{ needs.request.outputs.environment }}
+        run: python3 -I -B dns/isolated/gate.py authorize
+      - name: Authenticate isolated storage deployment only
+        if: needs.request.outputs.environment == 'dns01-storage'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.DNS01_CLIENT_ID }}
+          tenant-id: ${{ secrets.DNS01_TENANT_ID }}
+          subscription-id: ${{ secrets.DNS01_SUBSCRIPTION_ID }}
+      - name: One private container (no data grants)
+        if: needs.request.outputs.environment == 'dns01-storage'
+        env:
+          DNS01_SOURCE: ${{ secrets.DNS01_SOURCE }}
+          ARM_TENANT_ID: ${{ secrets.DNS01_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.DNS01_SUBSCRIPTION_ID }}
+          ARM_CLIENT_ID: ${{ secrets.DNS01_CLIENT_ID }}
+          STATE_ACCOUNT: ${{ secrets.DNS01_STATE_ACCOUNT }}
+          AZURE_RESOURCE_GROUP: ${{ secrets.DNS01_RESOURCE_GROUP }}
+        run: python3 -I -B dns/isolated/release.py storage
+      - name: One isolated Terraform addition (no plan artifacts)
+        if: needs.request.outputs.environment == 'dns01-issuer'
+        env:
+          DNS01_SOURCE: ${{ secrets.DNS01_SOURCE }}
+          ARM_TENANT_ID: ${{ secrets.DNS01_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.DNS01_SUBSCRIPTION_ID }}
+          ARM_CLIENT_ID: ${{ secrets.DNS01_CLIENT_ID }}
+          STATE_ACCOUNT: ${{ secrets.DNS01_STATE_ACCOUNT }}
+          TOKEN_MANAGER: ${{ secrets.DNS01_TEMPORARY_MANAGER }}
+          GENERATIONS: ${{ secrets.DNS01_GENERATIONS }}
+        run: python3 -I -B dns/isolated/release.py issuer
