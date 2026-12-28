@@ -65,7 +65,11 @@ On an authorised release branch, generate the single new file with
 (substitute names and create the directory first). Its only fields are public
 policy SHA and target digest. Use a same-repository PR, reviewed independently
 and squash-merged after the exact head passes isolated CI. Do not combine
-changes. No other push triggers the requester. The request job only dispatches
+changes. Use the authorised GitHub publisher (not a workflow's GITHUB_TOKEN)
+to open and merge the request PR so both PR and push events fire. The
+request job uses its own short-lived GITHUB_TOKEN for the supported
+workflow_dispatch event only. If the tested PR base changed or the check
+completed after merge, no reservation is admitted. No other push triggers the requester. The request job only dispatches
 the locked workflow, not a release. No direct owner dispatch or rerun.
 
 The policy checks the actual merge, one-file PR, passing test job, main,

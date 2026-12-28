@@ -114,10 +114,10 @@ def request_at(sha, authority, policy):
     data = base64.b64decode(file["content"].replace("\n", ""), validate=True)
     require(file["size"] == len(data))
     require(read_json(data) == {"policy": policy, "target": authority["grants"][kind]["target"]})
-    return kind, change
+    return kind, change, commit["parents"][0]["sha"]
 
 
-def reviewed(sha, change):
+def reviewed(sha, change, parent):
     # Verify merge and the exact PR head; never accept a check on some newer main.
     linked, = github(f"commits/{sha}/pulls")
     number = linked["number"]
@@ -135,12 +135,15 @@ def reviewed(sha, change):
     run, = runs["workflow_runs"]
     require(run["path"] == CI and run["event"] == "pull_request" and run["head_sha"] == head
             and run["head_repository"]["id"] == REPO_ID and run["head_branch"] == pr["head"]["ref"])
+    require(re.fullmatch(SHA, parent))
+    require(run["display_title"] == f"Isolated release tests / PR {number} / {parent}")
     require(type(run["id"]) is int and run["id"] > 0)
     jobs = github(f"actions/runs/{run['id']}/jobs?filter=latest")
     require(jobs["total_count"] == 1)
     job, = jobs["jobs"]
     require(job["name"] == "offline" and job["run_id"] == run["id"]
             and job["run_attempt"] == run["run_attempt"] and job["head_sha"] == head)
+    require(utc(job["completed_at"]) < utc(pr["merged_at"]))
     for result in (run, job):
         require(result["status"] == "completed" and result["conclusion"] == "success")
 
@@ -166,18 +169,19 @@ def admit(env, authority):
     branch("main", sha)
     branch(LOCK, policy)
     locked(LOCK)
-    kind, change = request_at(sha, authority, policy)
+    kind, change, parent = request_at(sha, authority, policy)
     grant = authority["grants"][kind]
     require(utc(grant["expires"]) > datetime.now(timezone.utc))
     name = "dns-auto-" + kind
     marker = "dns-used-" + kind
     locked(marker)
-    reviewed(sha, change)
+    reviewed(sha, change, parent)
     environment(name, grant["environment_id"])
     branch("main", sha)
     if env["GITHUB_JOB"] == "reserve":
         # Persist even on cancellation or an ambiguous response.
         ref = "refs/heads/" + marker
+        require(datetime.now(timezone.utc) < utc(grant["expires"]))
         receipt = github("git/refs", {"ref": ref, "sha": sha})
         require(receipt["ref"] == ref and receipt["object"]["type"] == "commit"
                 and receipt["object"]["sha"] == sha)

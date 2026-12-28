@@ -1,5 +1,6 @@
 """Offline admission and launch tests. No live API, credential, workflow or ref."""
 import base64
+from datetime import datetime, timezone
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -41,20 +42,23 @@ def setup(kind):
     name = f"dns/isolated/requests/{kind}.json"
     change = dict(status="added", filename=name, sha=BLOB)
     repo = {"id": REPO_ID}
-    pr = dict(merged=True, merge_commit_sha=SHA, changed_files=1, base=dict(ref="main", repo=repo),
+    pr = dict(merged=True, merged_at="2026-12-28T00:30:00Z", merge_commit_sha=SHA,
+              changed_files=1, base=dict(ref="main", repo=repo),
               head=dict(sha=HEAD, ref="feature", repo=repo.copy()))
     environment = "dns-auto-" + kind
     rules = [dict(type=t, ruleset_source=REPO, ruleset_source_type="Repository")
              for t in ("update", "deletion")]
     run = dict(id=1234, head_sha=HEAD, head_branch="feature", head_repository=repo.copy(),
+               display_title="Isolated release tests / PR 42 / " + "e"*40,
                run_attempt=1, status="completed", conclusion="success", path=gate["CI"], event="pull_request")
-    job = dict(name="offline", run_id=1234, run_attempt=1, head_sha=HEAD, status="completed", conclusion="success")
+    job = dict(name="offline", run_id=1234, run_attempt=1, head_sha=HEAD, status="completed",
+               completed_at="2026-12-28T00:29:59Z", conclusion="success")
     path = "environments/" + environment
     data = {"branches/main": dict(name="main", protected=True, commit={"sha": SHA}),
             "branches/" + LOCK: dict(name=LOCK, protected=True, commit={"sha": POLICY}),
             "rules/branches/" + LOCK: rules,
             "rules/branches/dns-used-" + kind: deepcopy(rules),
-            "commits/" + SHA: dict(sha=SHA, parents=[{}], files=[change]),
+            "commits/" + SHA: dict(sha=SHA, parents=[dict(sha="e"*40)], files=[change]),
             f"commits/{SHA}/pulls": [dict(number=42)],
             "pulls/42": pr, "pulls/42/files": [change.copy()],
             f"contents/{name}?ref={SHA}": dict(path=name, type="file", size=len(request), sha=BLOB,
@@ -152,6 +156,27 @@ class Gate(unittest.TestCase):
                      head_branch="other", path="other.yml", conclusion="failure")
         job = self.data["actions/runs/1234/jobs?filter=latest"]["jobs"][0]
         self.rejects(job, head_sha=SHA, name="skip", run_id=1, run_attempt=2, conclusion="skipped")
+
+    def test_wrong_pr_stale_base_and_late_results(self):
+        ci = self.data[f"actions/workflows/dns01-tests.yml/runs?head_sha={HEAD}&event=pull_request"]
+        run = ci["workflow_runs"][0]
+        self.rejects(run, display_title=run["display_title"].replace("42", "43"))
+        self.rejects(self.data["commits/" + SHA], parents=[dict(sha=HEAD)])
+        job = self.data["actions/runs/1234/jobs?filter=latest"]["jobs"][0]
+        for stamp in ("2026-12-28T00:30:00Z", "2026-12-28T00:31:00Z", ""):
+            self.rejects(job, completed_at=stamp)
+
+    def test_expiry_during_admission(self):
+        stamps = iter([datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2100, 1, 1, tzinfo=timezone.utc)])
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz):
+                return next(stamps)
+
+        with patch.dict(self.fn.__globals__, datetime=Clock), self.assertRaises(ValueError):
+            self.execute()
+        self.assertFalse(self.writes)
 
     def test_existing_or_unsafe_environment(self):
         key = "environments/" + self.name
